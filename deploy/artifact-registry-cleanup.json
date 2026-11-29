@@ -1,0 +1,17 @@
+[
+  {
+    "name": "keep-releases",
+    "action": { "type": "Keep" },
+    "condition": { "tagState": "TAGGED", "tagPrefixes": ["v"] }
+  },
+  {
+    "name": "keep-latest",
+    "action": { "type": "Keep" },
+    "mostRecentVersions": { "keepCount": 5 }
+  },
+  {
+    "name": "delete-older-than-a-week",
+    "action": { "type": "Delete" },
+    "condition": { "tagState": "ANY", "olderThan": "7d" }
+  }
+]

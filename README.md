@@ -85,6 +85,7 @@ and Windows (WSL 2).
 | [Testing and quality](docs/testing-and-quality.md) | Tests, the build's checks, IntelliJ inspections, CI and vulnerability scans |
 | [Architecture](docs/architecture.md) | Modules, the hexagonal layout and how the rules are enforced |
 | [Contributing](docs/contributing.md) | Branches, Conventional Commits, pull requests, working with AI agents, versioning |
+| [Releases and deployments](docs/releases-and-deployments.md) | How a merge reaches staging, releasing to production, settings, rolling back |
 
 The conventions for writing code here are in [the agent instructions](.github/copilot-instructions.md). They are
 written for AI coding agents (GitHub Copilot reads them directly, and `CLAUDE.md` imports them for Claude Code), and

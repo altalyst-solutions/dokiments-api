@@ -1,5 +1,9 @@
 # Runs on every pull request to main and on every push to main. The weekly vulnerability
-# re-check of main lives in security-scan.yml.
+# re-check lives in security-scan.yml, and releases to production in release.yml.
+#
+# On a push to main, once DEPLOYMENTS_ENABLED (a repository variable) is true, the scanned
+# image is also published and deployed to staging. Until then, main runs the same checks as
+# a pull request. See docs/releases-and-deployments.md.
 
 name: CI
 
@@ -113,6 +117,13 @@ jobs:
           # Only pushes to main write the cache: see "Build image" in the Docker job for why.
           cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=firebase-emulators,mode=max' || '' }}
 
+      # scripts/release.py works out each release's version and notes (release.yml). Its tests
+      # need only Python, which the runner has.
+      - name: Test the release script
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       # Formatting, Error Prone and NullAway, unit and architecture tests, integration
       # tests against real Redis and Firestore emulator containers, and coverage. Docker
       # is available on GitHub's Ubuntu runners, which Testcontainers needs.
@@ -139,6 +150,14 @@ jobs:
   docker:
     name: Docker image
     runs-on: ubuntu-latest
+    # id-token lets the job sign in to Google Cloud to publish. Only a push to main can use
+    # it: Google's identity pool trusts no other subject, and pull requests from forks get no
+    # token at all.
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -164,12 +183,11 @@ jobs:
         id: date
         run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
 
-      # Builds the image to prove the Dockerfile still works. Nothing is pushed yet:
-      # publishing and deploying are added together with the hosting setup. The GitHub
-      # Actions cache keeps unchanged layers between runs, the dependencies above all: the
-      # Dockerfile downloads them in a layer of their own, which stays until the build
+      # Builds the image, which a pull request uses to prove the Dockerfile still works. The
+      # GitHub Actions cache keeps unchanged layers between runs, the dependencies above all:
+      # the Dockerfile downloads them in a layer of their own, which stays until the build
       # definition changes.
-      # `load` keeps the image in the runner's Docker so the next step can scan it.
+      # `load` keeps the image in the runner's Docker so the next steps can scan and push it.
       - name: Build image
         uses: docker/build-push-action@v7
         with:
@@ -192,55 +210,81 @@ jobs:
           # main's dependency layer, so a change to the code only compiles.
           cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=dokiments-api,mode=max' || '' }}
 
-      # Trivy downloads its vulnerability database on every run. Caching it per day avoids
-      # downloading it again in every job and makes rate limits on the download unlikely.
-      # Restoring falls back to the latest earlier day; Trivy then downloads only what changed.
-      - name: Restore the vulnerability database
-        id: trivy-db
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/trivy
-          key: trivy-db-${{ steps.date.outputs.today }}
-          restore-keys: trivy-db-
-
-      # Fails the job when the image contains a HIGH or CRITICAL vulnerability that already
-      # has a fix: in the OS packages or in any library inside the jar. Vulnerabilities
-      # without a fix don't fail it, because there is nothing to upgrade to yet.
-      # Accepted exceptions go in .trivyignore, with a reason.
-      #
-      # Runs the official Trivy image, pinned to a version, rather than a third-party action.
-      # The scanner version only needs bumping occasionally: the vulnerability data it uses
-      # is downloaded fresh on every run.
-      # security-scan.yml runs the same scan weekly: keep the version and options in line.
       - name: Scan image for vulnerabilities
-        run: |
-          # Run as the runner user, not root, so the downloaded database belongs to it and the
-          # save step below can store it. --group-add keeps access to the Docker socket, which
-          # Trivy needs to read the image.
-          mkdir -p "$HOME/.cache/trivy"
-          docker run --rm \
-            --user "$(id -u):$(id -g)" \
-            --group-add "$(stat -c %g /var/run/docker.sock)" \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$HOME/.cache/trivy:/cache" \
-            -v "$PWD/.trivyignore:/.trivyignore:ro" \
-            aquasec/trivy:0.76.2 image \
-              --cache-dir /cache \
-              --scanners vuln \
-              --severity HIGH,CRITICAL \
-              --ignore-unfixed \
-              --ignorefile /.trivyignore \
-              --db-repository ghcr.io/aquasecurity/trivy-db,public.ecr.aws/aquasecurity/trivy-db \
-              --java-db-repository ghcr.io/aquasecurity/trivy-java-db,public.ecr.aws/aquasecurity/trivy-java-db \
-              --exit-code 1 \
-              --no-progress \
-              dokiments-api:ci
-
-      # Like the Docker caches, only main saves the database (about 1 GB), once a day. It is
-      # saved even when the scan found a vulnerability, because the database is still good.
-      - name: Save the vulnerability database
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.trivy-db.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/scan-image
         with:
-          path: ~/.cache/trivy
-          key: ${{ steps.trivy-db.outputs.cache-primary-key }}
+          image: dokiments-api:ci
+          # Only main saves the database: see the action.
+          save-database: ${{ github.event_name == 'push' }}
+
+      # Publishing, from here: only for a push to main, once deployments are switched on.
+
+      - name: Sign in to Google Cloud
+        if: github.event_name == 'push' && vars.DEPLOYMENTS_ENABLED == 'true'
+        id: gcp
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_PUBLISHER }}
+          token_format: access_token
+
+      - name: Sign in to Artifact Registry
+        if: github.event_name == 'push' && vars.DEPLOYMENTS_ENABLED == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.GCP_REGION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+
+      # Pushes the image that was just scanned, so staging runs exactly what passed the scan.
+      # It is deployed by its digest, so a tag moved later can't change what runs.
+      - name: Publish the image
+        if: github.event_name == 'push' && vars.DEPLOYMENTS_ENABLED == 'true'
+        id: publish
+        env:
+          IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.GCP_REPOSITORY }}/dokiments-api
+        run: |
+          docker tag dokiments-api:ci "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:sha-$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+
+  # Deploys main to staging once the tests have passed and the image is published. Runs in
+  # the GitHub environment "staging", which only main may use, as the staging deployer: it
+  # can deploy the staging service and nothing else.
+  deploy-staging:
+    name: Deploy to staging
+    if: github.event_name == 'push' && vars.DEPLOYMENTS_ENABLED == 'true'
+    needs: [build, docker]
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+    # One deployment at a time; a newer one waits instead of cancelling one halfway. The
+    # workflow's own concurrency can still cancel this run for a newer push, which is safe:
+    # traffic only moves once the new revision is healthy.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Sign in to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Deploy
+        id: deploy
+        env:
+          IMAGE: ${{ needs.docker.outputs.image }}
+          # The repository's and the staging environment's variables (see the script).
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: scripts/deploy-cloud-run.sh
