@@ -350,4 +350,6 @@ Rules, enforced by `HexagonalArchitectureTest` (ArchUnit) and `ModularityTest` (
   (read with `SPRING_CONFIG_IMPORT`). A new setting the API needs goes in `scripts/deploy-cloud-run.sh` and the table
   in `docs/releases-and-deployments.md`.
 - CI signs in to Google with Workload Identity Federation, never with a key. The repository and its workflow logs are
-  public: never print a secret in a workflow.
+  public, and GitHub prints the deployment step's environment, every variable included: never print a secret, and
+  never put a secret or personal value (such as an email address) in a GitHub variable. Those go in the environment's
+  secret file.
