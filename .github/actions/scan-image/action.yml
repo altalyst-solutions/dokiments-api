@@ -1,0 +1,75 @@
+# The image vulnerability scan, shared by ci.yml, release.yml and security-scan.yml, so all three apply the same
+# policy with the same Trivy version.
+#
+# Fails when the image contains a HIGH or CRITICAL vulnerability that already has a fix: in the OS packages or in any
+# library inside the jar. Vulnerabilities without a fix don't fail it, because there is nothing to upgrade to yet.
+# Accepted exceptions go in .trivyignore, with a reason. Needs the repository checked out, for .trivyignore.
+#
+# Runs the official Trivy image, pinned to a version, rather than a third-party action. The scanner version only
+# needs bumping occasionally: the vulnerability data it uses is downloaded fresh on every run.
+name: Scan image for vulnerabilities
+description: Scans a local Docker image with Trivy, failing on fixable HIGH or CRITICAL vulnerabilities.
+
+inputs:
+  image:
+    description: The image to scan, as known to the runner's Docker (for example dokiments-api:ci).
+    required: true
+  save-database:
+    description: >-
+      Whether to save Trivy's vulnerability database to the cache afterwards. Only runs on main should: the cache is
+      about 1 GB, and a pull request's copy could push main's out of the repository's cache space.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Work out today's date
+      id: date
+      shell: bash
+      run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+    # Trivy downloads its vulnerability database on every run. Caching it per day avoids downloading it again in
+    # every job and makes rate limits on the download unlikely. Restoring falls back to the latest earlier day;
+    # Trivy then downloads only what changed.
+    - name: Restore the vulnerability database
+      id: trivy-db
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/trivy
+        key: trivy-db-${{ steps.date.outputs.today }}
+        restore-keys: trivy-db-
+
+    - name: Scan the image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        # Run as the runner user, not root, so the downloaded database belongs to it and the save step below can
+        # store it. --group-add keeps access to the Docker socket, which Trivy needs to read the image.
+        mkdir -p "$HOME/.cache/trivy"
+        docker run --rm \
+          --user "$(id -u):$(id -g)" \
+          --group-add "$(stat -c %g /var/run/docker.sock)" \
+          -v /var/run/docker.sock:/var/run/docker.sock \
+          -v "$HOME/.cache/trivy:/cache" \
+          -v "$PWD/.trivyignore:/.trivyignore:ro" \
+          aquasec/trivy:0.76.2 image \
+            --cache-dir /cache \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --ignorefile /.trivyignore \
+            --db-repository ghcr.io/aquasecurity/trivy-db,public.ecr.aws/aquasecurity/trivy-db \
+            --java-db-repository ghcr.io/aquasecurity/trivy-java-db,public.ecr.aws/aquasecurity/trivy-java-db \
+            --exit-code 1 \
+            --no-progress \
+            "$IMAGE"
+
+    # Saved even when the scan found a vulnerability, because the database is still good. Once a day at most.
+    - name: Save the vulnerability database
+      if: ${{ !cancelled() && inputs.save-database == 'true' && steps.trivy-db.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/trivy
+        key: ${{ steps.trivy-db.outputs.cache-primary-key }}

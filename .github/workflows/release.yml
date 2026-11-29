@@ -1,0 +1,192 @@
+# Releases main to production. Started by hand: Actions, Release, Run workflow, on main.
+#
+#   1. Prepare: works out the next version and the release notes from the pull requests merged
+#      since the last release (scripts/release.py), then creates the tag vX.Y.Z and a draft
+#      GitHub Release with the notes.
+#   2. Production: waits for approval in the "production" environment, then builds the image
+#      from the tag, scans it, publishes it and deploys it (scripts/deploy-cloud-run.sh).
+#   3. Publish: turns the draft into the published release, once the deployment worked.
+#
+# One workflow with three jobs, because a tag pushed with the workflow's own token doesn't
+# start other workflows. A release that fails to deploy stays a draft: re-run the failed job,
+# or delete the draft and its tag. Tags are only ever created here; one pushed by hand starts
+# nothing. See docs/releases-and-deployments.md.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: >-
+          Version to release, as X.Y.Z. Leave empty to work it out from the merged pull
+          requests' titles.
+        required: false
+        default: ""
+
+# One release at a time; a second one waits instead of cancelling one being deployed.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare the release
+    # Refuses to start until deployments are switched on, and only releases main.
+    if: vars.DEPLOYMENTS_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      # The tag and the draft release.
+      contents: write
+      # Reading this commit's CI runs.
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The notes and the version come from the history since the last tag.
+          fetch-depth: 0
+
+      # Only a commit that passed CI on main, staging deployment included, is released.
+      - name: Check that CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conclusion="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --limit 1 \
+            --json conclusion --jq '.[0].conclusion // empty')"
+          if [[ "$conclusion" != "success" ]]; then
+            echo "::error::CI hasn't passed for $GITHUB_SHA on main (${conclusion:-no finished run}). Release once it has."
+            exit 1
+          fi
+
+      - name: Work out the version and the notes
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          version="$(scripts/release.py --version "$REQUESTED" --notes "$RUNNER_TEMP/notes.md")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Release v$version"
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Annotated, so the tag carries its own date and `git describe` treats it as a release.
+      - name: Create the tag and a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+  production:
+    name: Deploy to production
+    needs: prepare
+    runs-on: ubuntu-latest
+    # Waits here for approval. Runs as the production deployer, which can deploy the production
+    # service and push release images, nothing else.
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout the release
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Work out today's date
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      # Built from the tag, so the image's version, shown by /actuator/info, is the release's.
+      # Reads main's layer cache (a run from main can) and writes none: only CI's pushes to
+      # main write it.
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          load: true
+          tags: dokiments-api:release
+          build-args: |
+            APP_VERSION=${{ needs.prepare.outputs.version }}
+            GIT_COMMIT=${{ github.sha }}
+            SECURITY_UPDATES_DATE=${{ steps.date.outputs.today }}
+          cache-from: type=gha,scope=dokiments-api
+
+      - name: Scan image for vulnerabilities
+        uses: ./.github/actions/scan-image
+        with:
+          image: dokiments-api:release
+
+      - name: Sign in to Google Cloud
+        id: gcp
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Sign in to Artifact Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.GCP_REGION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+
+      # Release images are kept by the registry's cleanup policy (deploy/artifact-registry-cleanup.json).
+      - name: Publish the image
+        id: publish
+        env:
+          IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.GCP_REPOSITORY }}/dokiments-api
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          docker tag dokiments-api:release "$IMAGE:$TAG"
+          docker push "$IMAGE:$TAG"
+          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")" >> "$GITHUB_OUTPUT"
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Deploy
+        id: deploy
+        env:
+          IMAGE: ${{ steps.publish.outputs.image }}
+          # The repository's and the production environment's variables (see the script).
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: scripts/deploy-cloud-run.sh
+
+  publish:
+    name: Publish the release
+    needs: [prepare, production]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

@@ -1,4 +1,4 @@
-# Weekly vulnerability re-check of main.
+# Weekly vulnerability re-check of what production runs.
 #
 # New vulnerabilities are published all the time, including for code and images that
 # haven't changed. CI scans the image on every pull request and push, but nothing would
@@ -7,11 +7,12 @@
 # It is separate from CI on purpose:
 # - A failure here means "something new was published", not "the code is broken", so it
 #   doesn't turn the CI status of main red.
-# - It can never trigger CI's later publishing and deployment steps.
-# - It only builds and scans the image, without running the whole test suite.
+# - It never publishes or deploys anything.
+# - It only scans the image, without running the whole test suite.
 #
-# Once images are published to a registry, this should scan the image that is actually
-# deployed instead of rebuilding it from main.
+# Once deployments are switched on (DEPLOYMENTS_ENABLED), it scans the image the production
+# service runs, pulled from the registry. Until then, there is nothing deployed, so it
+# rebuilds the image from main and scans that.
 
 name: Security scan
 
@@ -19,7 +20,7 @@ on:
   schedule:
     # Mondays at 06:00 UTC.
     - cron: "0 6 * * 1"
-  # Lets a scan be started by hand from the Actions tab.
+  # Lets a scan be started by hand from the Actions tab, on main.
   workflow_dispatch:
 
 # A new run replaces one still in progress: only the latest result matters.
@@ -34,21 +35,71 @@ jobs:
   scan:
     name: Image vulnerability scan
     runs-on: ubuntu-latest
+    # id-token lets it sign in to Google Cloud as the image publisher, which may read which
+    # image production runs. A scheduled run is on main, which that identity trusts.
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOYED: ${{ vars.DEPLOYMENTS_ENABLED == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # What production runs
+
+      - name: Sign in to Google Cloud
+        if: env.DEPLOYED == 'true'
+        id: gcp
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_PUBLISHER }}
+          token_format: access_token
+
+      - name: Set up gcloud
+        if: env.DEPLOYED == 'true'
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Sign in to Artifact Registry
+        if: env.DEPLOYED == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.GCP_REGION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+
+      # Production's service is named in the production environment, which this job doesn't
+      # use (a scheduled run needs no approval), so its name is fixed here.
+      - name: Pull the image production runs
+        if: env.DEPLOYED == 'true'
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT }}
+          REGION: ${{ vars.GCP_REGION }}
+        run: |
+          set -euo pipefail
+          image="$(gcloud run services describe dokiments-api --project="$PROJECT" --region="$REGION" \
+            --format='value(spec.template.spec.containers[0].image)')"
+          echo "Production runs $image"
+          docker pull "$image"
+          docker tag "$image" dokiments-api:scan
+
+      # Or, before anything is deployed, main rebuilt
+
       - name: Set up Docker Buildx
+        if: env.DEPLOYED != 'true'
         uses: docker/setup-buildx-action@v4
 
       # Today's date makes the Dockerfile fetch the latest Ubuntu security updates rather
       # than reuse cached ones (see SECURITY_UPDATES_DATE in the Dockerfile).
       - name: Work out today's date
+        if: env.DEPLOYED != 'true'
         id: date
         run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
 
       # Same build as CI's Docker image job, reusing its layer cache.
       - name: Build image
+        if: env.DEPLOYED != 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -62,36 +113,10 @@ jobs:
           cache-from: type=gha,scope=dokiments-api
           cache-to: type=gha,scope=dokiments-api,mode=max
 
-      - name: Cache the vulnerability database
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/trivy
-          key: trivy-db-${{ steps.date.outputs.today }}
-          restore-keys: trivy-db-
-
-      # Same policy as CI: fail on HIGH or CRITICAL vulnerabilities that already have a fix,
-      # in the Ubuntu packages or any library inside the jar. Keep the Trivy version and the
-      # options in line with the "Scan image for vulnerabilities" step in ci.yml.
+      # The same policy as CI and releases, through the shared scan-image action. A scheduled
+      # run is on main, so it may save the vulnerability database.
       - name: Scan image for vulnerabilities
-        run: |
-          # Run as the runner user, not root, so the downloaded database belongs to it and the
-          # cache step can save it at the end of the job. --group-add keeps access to the Docker
-          # socket, which Trivy needs to read the image.
-          mkdir -p "$HOME/.cache/trivy"
-          docker run --rm \
-            --user "$(id -u):$(id -g)" \
-            --group-add "$(stat -c %g /var/run/docker.sock)" \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$HOME/.cache/trivy:/cache" \
-            -v "$PWD/.trivyignore:/.trivyignore:ro" \
-            aquasec/trivy:0.76.2 image \
-              --cache-dir /cache \
-              --scanners vuln \
-              --severity HIGH,CRITICAL \
-              --ignore-unfixed \
-              --ignorefile /.trivyignore \
-              --db-repository ghcr.io/aquasecurity/trivy-db,public.ecr.aws/aquasecurity/trivy-db \
-              --java-db-repository ghcr.io/aquasecurity/trivy-java-db,public.ecr.aws/aquasecurity/trivy-java-db \
-              --exit-code 1 \
-              --no-progress \
-              dokiments-api:scan
+        uses: ./.github/actions/scan-image
+        with:
+          image: dokiments-api:scan
+          save-database: "true"

@@ -29,7 +29,9 @@ updates:
     open-pull-requests-limit: 10
 
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows, and the composite actions they share, whose folders Dependabot only
+    # looks at when they are listed.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
       day: monday
