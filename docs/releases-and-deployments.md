@@ -109,9 +109,12 @@ The settings Cloud Run gets, beyond the environment's variables:
 
 ## Settings
 
-GitHub's Settings, Secrets and variables, Actions. Nothing there is secret: CI signs in to Google without keys, and the
-secrets live in each environment's secret file. The repository and its workflow logs are public, so a secret must
-never be printed in a workflow.
+GitHub's Settings, Secrets and variables, Actions. Nothing there is secret or personal: CI signs in to Google without
+keys, and the secrets live in each environment's secret file. The repository and its workflow logs are public, and
+the deployment step receives every variable as `VARS_JSON`, which GitHub prints in the step's log. So a variable
+holds only names, IDs and switches. Anything secret or personal, such as staging's `EMAIL_ALLOW_LIST` with real
+addresses, goes into the environment's secret file instead: the API reads it there like any other setting (see
+[Secrets in a file](configuration.md#secrets-in-a-file)).
 
 | Variable | Where | What it is |
 | --- | --- | --- |
@@ -126,7 +129,9 @@ never be printed in a workflow.
 | `CONFIG_SECRET` | Environment | The Secret Manager secret holding the environment's secret file |
 | `MAX_INSTANCES` | Environment | At most this many instances |
 | `FIREBASE_PROJECT_ID`, `SITE_URL` | Environment | As in [Configuration](configuration.md) |
-| `GOOGLE_CLIENT_ID`, `EMAIL_ALLOW_LIST`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `DOCUMENT_SHARING_ENABLED`, `TIER_LOCKS_ENABLED` | Environment | As in [Configuration](configuration.md). Left out of the deployment when not set, so the API's defaults apply |
+| `GOOGLE_CLIENT_ID`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, `DOCUMENT_SHARING_ENABLED`, `TIER_LOCKS_ENABLED` | Environment | As in [Configuration](configuration.md). Left out of the deployment when not set, so the API's defaults apply |
+
+`EMAIL_ALLOW_LIST` can still be passed as a variable, but it holds email addresses, so keep it in the secret file.
 
 The production security scan reads production's service as `dokiments-api`, a fixed name in
 [`security-scan.yml`](../.github/workflows/security-scan.yml).

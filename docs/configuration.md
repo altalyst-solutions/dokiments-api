@@ -48,8 +48,10 @@ SPRING_CONFIG_IMPORT=file:/secrets/dokiments-api.properties
 ```
 
 Spring Boot reads the file at start-up, and each value applies as if its variable were set. With `file:`, a file that
-isn't there stops the application from starting; `optional:file:` would ignore it. A variable that is really set still
-wins over the file. One line per value, without quotes; a backslash must be doubled. `SecretsFileTest` checks this.
+isn't there stops the application from starting; `optional:file:` would ignore it. Any other setting can go in the file
+too, keyed the same way, which is where personal values such as an `EMAIL_ALLOW_LIST` with real addresses belong when
+the other settings would be shown somewhere public. A variable that is really set still wins over the file. One line per
+value, without quotes; a backslash must be doubled. `SecretsFileTest` checks this.
 
 ## Profiles
 

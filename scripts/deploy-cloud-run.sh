@@ -14,6 +14,8 @@
 #   FIREBASE_PROJECT_ID, SITE_URL: required, passed to the API.
 #   GOOGLE_CLIENT_ID, EMAIL_ALLOW_LIST, EMAIL_FROM, EMAIL_REPLY_TO, DOCUMENT_SHARING_ENABLED, TIER_LOCKS_ENABLED:
 #   passed to the API when set, so its defaults apply otherwise.
+# GitHub prints this step's environment, VARS_JSON included, in the public log. So a variable must never hold a
+# secret or anything personal, such as the addresses of EMAIL_ALLOW_LIST: those go in the secret file instead.
 set -euo pipefail
 
 : "${IMAGE:?IMAGE must be the image to deploy, by digest}"
