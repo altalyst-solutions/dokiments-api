@@ -8,7 +8,7 @@ you'd want to change (see [Local settings](#local-settings)).
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `REDIS_URL` | Yes, outside `dev` | Redis connection, for example `redis://host:6379` or `rediss://user:password@host:6379` for TLS. The application refuses to start without it. In `dev` it defaults to the Compose service. |
+| `REDIS_URL` | Yes, outside `dev` | Redis connection, for example `redis://host:6379` or `rediss://user:password@host:6379` for TLS. The application refuses to start without it. In `dev` it defaults to the Compose service, which wins while it runs (see [Using another Redis](local-development.md#using-another-redis)). |
 | `PORT` | No | HTTP port. Defaults to `8080`. |
 | `FIREBASE_API_KEY` | Yes, outside `dev` | The Firebase project's Web API key, for signing up and in. Without it (and without the Auth emulator) the application refuses to start. |
 | `FIREBASE_AUTH_EMULATOR_HOST` | No | `host:port` of the Firebase Auth emulator to use instead of the real Firebase Auth. Only allowed with a `demo-` project ID, and required wherever the Firestore emulator is used. In `dev` it is the Compose emulator. |
@@ -222,7 +222,8 @@ set as a real environment variable, such as `PORT=8090 ./gradlew bootRun`, still
 | `FIRESTORE_SAVE_INTERVAL_SECONDS` | `60` | How often the emulator saves local data |
 | `FIRESTORE_KEEP_SAVES` | `3` | How many emulator saves are kept (at least 1) |
 | `EMULATOR_KEEP_BACKUPS` | `5` | How many backups of the emulator data are kept, one from each start (at least 1; see [Undoing a mistake](local-development.md#undoing-a-mistake)) |
-| `REDIS_URL` | not set | Use a different Redis instead of the one Docker Compose starts |
+| `REDIS_URL` | not set | Use a different Redis instead of the one Docker Compose starts. Needs `LOCAL_SERVICES=firebase` too (see [Using another Redis](local-development.md#using-another-redis)) |
+| `LOCAL_SERVICES` | all | The Docker Compose services `bootRun` starts, for example `firebase` to leave Redis out |
 | `SITE_URL` | `http://localhost:3000` | The web app, for links in emails |
 | `EMAIL_ALLOW_LIST` | not set | The only addresses that receive email locally (see [Email](#email)) |
 | `GOOGLE_CLIENT_ID` | not set | The OAuth client for Google sign-in locally; its secret goes in your shell (see [Google sign-in](#google-sign-in)) |

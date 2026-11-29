@@ -9,6 +9,10 @@ spring:
     import: optional:file:.env[.properties]
   docker:
     compose:
+      start:
+        # The Compose services to start, all of them when empty. To use another Redis (REDIS_URL), set
+        # LOCAL_SERVICES=firebase: Spring Boot connects to the Compose Redis whenever it runs, whatever REDIS_URL says.
+        arguments: ${LOCAL_SERVICES:}
       stop:
         # When bootRun stops, it stops the compose.yaml services and waits this long before
         # Docker kills them. The Firebase emulators save local data as they stop, and compose.yaml
