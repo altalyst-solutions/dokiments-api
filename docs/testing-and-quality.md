@@ -105,7 +105,7 @@ scripts/inspect.sh
 
 ## Continuous integration
 
-Two GitHub Actions workflows check the code and the image:
+Three GitHub Actions workflows check, deploy and release the code:
 
 ```mermaid
 flowchart LR
@@ -113,8 +113,11 @@ flowchart LR
     pr --> build["Build and test"]
     pr --> docker["Docker image<br/>build and scan"]
     push["Push to main"] --> build2["Build and test"]
-    push --> docker2["Docker image<br/>build and scan"]
-    weekly["Every Monday"] --> scan["Security scan<br/>of main"]
+    push --> docker2["Docker image<br/>build, scan, push"]
+    build2 --> staging["Deploy to staging"]
+    docker2 --> staging
+    button["Release button"] --> release["Release to production"]
+    weekly["Every Monday"] --> scan["Security scan<br/>of production"]
 ```
 
 **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`, and decides whether a change
@@ -124,17 +127,26 @@ can be merged:
    Commits. See [Contributing](contributing.md).
 2. **Build and test:** `./gradlew build`, including the integration tests. The test and coverage reports are attached
    to the run. The Firebase emulators' image is built first with GitHub's cache, so Gradle doesn't build it again
-   (`FIREBASE_EMULATORS_IMAGE_BUILT=true`).
+   (`FIREBASE_EMULATORS_IMAGE_BUILT=true`). The release script's tests run first:
+   `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 3. **Docker image**, at the same time as the build: the image builds, and [Trivy](https://trivy.dev/) scans it. The
    job fails if the image contains a HIGH or CRITICAL vulnerability that already has a fix, in the Ubuntu packages or
-   in any library inside the jar.
+   in any library inside the jar. The scan is a shared action (`.github/actions/scan-image`), so CI, releases and the
+   weekly scan apply the same policy.
+4. **Deploy to staging** (pushes to `main` only, once deployments are switched on): the Docker image job publishes the
+   image it scanned, and this job deploys it to staging once the tests have passed too. See
+   [Releases and deployments](releases-and-deployments.md).
 
 The image's layers, the emulators' image and Trivy's vulnerability database are kept in GitHub's cache, so a change to
 the code reuses the dependency layer. Only pushes to `main` write these caches, and pull requests read `main`'s: a pull
 request's own copy would take gigabytes and could push `main`'s out of GitHub's size limit for the repository.
 
-**Security scan** (`.github/workflows/security-scan.yml`) rebuilds the image from `main` every Monday and scans it
-the same way. New vulnerabilities are published all the time, including for code that hasn't changed, and this
+**Release** (`.github/workflows/release.yml`), started by hand, works out the next version and release notes,
+deploys to production after an approval and publishes the GitHub Release. See
+[Releases and deployments](releases-and-deployments.md#releasing-to-production).
+
+**Security scan** (`.github/workflows/security-scan.yml`) scans the image production runs every Monday, the same way
+(before deployments are switched on, it rebuilds `main` instead). New vulnerabilities are published all the time, including for code that hasn't changed, and this
 catches them even when nothing has been merged. It is separate from CI so that a newly published vulnerability
 doesn't look like broken code. It can also be started by hand from the Actions tab.
 

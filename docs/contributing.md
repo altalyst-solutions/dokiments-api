@@ -55,3 +55,9 @@ inspection steps as developers before calling a change done.
 Versions follow [SemVer](https://semver.org/) and come from Git tags: tagging a commit `v1.4.0` makes it version
 `1.4.0`. No version number is stored in the build files. Untagged builds get a version such as `1.4.0-5-gabc1234`, or
 `0.0.0-SNAPSHOT` before the first tag. The running version is shown by `/actuator/info`.
+
+Releasing is pressing a button: the Release workflow works out the next version from the titles of the pull requests
+merged since the last release (a breaking change, a `feat` or anything else), writes the release notes from them,
+creates the tag and the GitHub Release, and deploys to production after an approval. Tags are never pushed by hand.
+So the pull request title matters twice: it becomes the merge commit and a line of the release notes. See
+[Releases and deployments](releases-and-deployments.md#releasing-to-production).

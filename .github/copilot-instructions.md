@@ -35,6 +35,8 @@ memory for names: check the jars in the Gradle cache or the official docs before
 | Rewrite `docs/openapi.yaml` after an intended API change (needs Docker) | `./gradlew updateOpenApi` |
 | IntelliJ inspections (needs IntelliJ IDEA) | `scripts/inspect.sh` |
 | Fill the local emulator with the template catalog (emulators running) | `scripts/seed-local-catalog.sh` |
+| Test the release script | `python3 -m unittest discover -s scripts -p 'test_*.py'` |
+| See the next release's version and notes (only reads the repository) | `scripts/release.py --notes /tmp/notes.md` |
 
 ## Finding and fixing problems
 
@@ -70,6 +72,7 @@ a command, convention or setting, update the guide that covers it:
 - `docs/testing-and-quality.md`: tests, the build's checks, inspections, CI.
 - `docs/architecture.md`: modules and the hexagonal layout.
 - `docs/contributing.md`: branches, commits, pull requests, versioning.
+- `docs/releases-and-deployments.md`: deployments to staging and production, releases, their settings, rolling back.
 
 Keep the README short: it links to the guides rather than repeating them.
 
@@ -333,3 +336,18 @@ Rules, enforced by `HexagonalArchitectureTest` (ArchUnit) and `ModularityTest` (
 - Pull request descriptions follow `.github/pull_request_template.md`. Fill in every section, including the impact on
   the API contract, Firestore data, configuration and security, and remove the options that don't apply.
 - The version comes from Git tags (`vX.Y.Z`, SemVer). Never write a version number into the build files.
+
+## Deployment
+
+- Deployments happen only through GitHub Actions: `ci.yml` deploys `main` to staging, and the Release workflow
+  (`release.yml`) deploys a release to production after an approval. Never deploy by hand or change a Cloud Run service
+  in the console: the next deployment undoes it.
+- Releases go only through the Release workflow, which works out the version and notes (`scripts/release.py`) and
+  creates the tag. Never push a release tag by hand.
+- Every publishing and deploying step checks the repository variable `DEPLOYMENTS_ENABLED`. Keep that true of new
+  ones.
+- Settings live in the GitHub environments' variables, secrets in each environment's secret file in Secret Manager
+  (read with `SPRING_CONFIG_IMPORT`). A new setting the API needs goes in `scripts/deploy-cloud-run.sh` and the table
+  in `docs/releases-and-deployments.md`.
+- CI signs in to Google with Workload Identity Federation, never with a key. The repository and its workflow logs are
+  public: never print a secret in a workflow.
