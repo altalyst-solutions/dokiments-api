@@ -14,7 +14,7 @@
 
 # Node runs the Firebase CLI and the Auth emulator; the Firestore emulator is a Java program
 # that needs Java 21 or newer, which this Debian release provides.
-FROM node:24.22.3-trixie-slim
+FROM node:24.23.0-trixie-slim
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends openjdk-21-jre-headless curl ca-certificates \
