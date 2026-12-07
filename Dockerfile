@@ -18,7 +18,7 @@
 # the same Java version.
 
 # Stage 1, build: compile and package the Spring Boot jar.
-FROM eclipse-temurin:25.0.5_8-jdk-noble AS build
+FROM eclipse-temurin:25.0.5.1_2-jdk-noble AS build
 WORKDIR /workspace
 
 # Runs a command with the optional `extra_ca` secret (a proxy's root certificate) added to a throwaway truststore.
@@ -61,7 +61,7 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 RUN java -Djarmode=tools -jar app.jar extract --layers --launcher --destination /workspace/extracted
 
 # Stage 2, runtime: JRE only, non-root, no build tools.
-FROM eclipse-temurin:25.0.5_8-jre-noble AS runtime
+FROM eclipse-temurin:25.0.5.1_2-jre-noble AS runtime
 
 ARG APP_VERSION=""
 ARG GIT_COMMIT=""
