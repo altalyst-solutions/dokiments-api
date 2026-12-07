@@ -69,6 +69,24 @@ docker compose up -d
 
 The application then uses them and leaves them running when it stops. Stop them with `docker compose down`.
 
+### Using another Redis
+
+To try the API against a different Redis, such as a hosted one, set `REDIS_URL` and leave Redis out of the Compose
+services `bootRun` starts, in `.env` or in your shell:
+
+```bash
+REDIS_URL='rediss://default:<password>@<host>:6379' LOCAL_SERVICES=firebase ./gradlew bootRun
+```
+
+Both are needed: Spring Boot connects to the Compose Redis whenever it runs, whatever `REDIS_URL` says. If a Compose
+Redis is still running from before, stop it first (`docker compose stop redis`). Keep a hosted Redis's password out
+of `.env` and your shell history: set it for one run only.
+
+Behind a TLS-inspecting proxy, a `rediss://` connection fails with `PKIX path building failed`: the application's
+JVM doesn't use the truststore Gradle uses ([Behind a TLS-inspecting proxy](getting-started.md#behind-a-tls-inspecting-proxy)).
+Pass it for that run with
+`JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/path/to/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit"`.
+
 ## Trying requests
 
 With the application running, call it with `curl`, Postman or any HTTP client. It listens on port 8080, or `PORT` from
