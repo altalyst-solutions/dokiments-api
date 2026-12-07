@@ -8,7 +8,7 @@ import org.testcontainers.utility.DockerImageName;
  */
 public final class TestImages {
 
-    public static final DockerImageName REDIS = DockerImageName.parse("redis:8.10-alpine");
+    public static final DockerImageName REDIS = DockerImageName.parse("redis:8.12-alpine");
 
     /**
      * Built from {@code docker/firebase-emulators} by the {@code buildFirebaseEmulatorsImage} Gradle task before the

@@ -18,7 +18,7 @@ name: dokiments-api
 
 services:
   redis:
-    image: redis:8.10-alpine
+    image: redis:8.12-alpine
     # Only the container port is listed, so Docker picks a free host port. Spring Boot
     # reads the actual port when it connects, and nothing clashes with other projects
     # that already use 6379.
