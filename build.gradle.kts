@@ -373,6 +373,14 @@ tasks.register("downloadDependencies") {
         // Includes Error Prone and NullAway, which the compiler runs.
         configurations.named("annotationProcessor"),
         configurations.named("productionRuntimeClasspath"),
+        // bootJar also resolves the whole runtimeClasspath, and the developmentOnly and testAndDevelopmentOnly
+        // configurations on their own (devtools, Docker Compose support), to leave the latter two out of the jar.
+        // Resolved alone, those pick their own versions of shared libraries. Without them here, the Dockerfile's
+        // bootJar step would download them on every build, and fail whenever Maven Central can't be reached or
+        // refuses the request.
+        configurations.named("runtimeClasspath"),
+        configurations.named("developmentOnly"),
+        configurations.named("testAndDevelopmentOnly"),
     )
     doLast { logger.lifecycle("Dependencies downloaded.") }
 }
