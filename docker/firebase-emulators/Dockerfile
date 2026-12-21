@@ -13,11 +13,11 @@
 #   --secret id=extra_ca,src=/path/to/proxy-root-ca.pem
 
 # Node runs the Firebase CLI and the Auth emulator; the Firestore emulator is a Java program
-# that needs Java 21 or newer, which this Debian release provides.
+# that needs Java 25 or newer, which this Debian release provides.
 FROM node:24.24.0-trixie-slim
 
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends openjdk-21-jre-headless curl ca-certificates \
+    && apt-get install --yes --no-install-recommends openjdk-25-jre-headless curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Saves of the local data (see start.sh). Created here owned by the unprivileged user, because a
